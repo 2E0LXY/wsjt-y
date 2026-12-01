@@ -948,19 +948,12 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
         "QToolButton{background:#0a1828;border:1px solid #1a4060;color:#5090b0;"
         "font-size:10px;font-weight:bold;padding:2px 7px;border-radius:3px;min-width:34px;}"
         "QToolButton:hover{background:#0d2840;color:#00c8ff;border-color:#0080b0;}");
-    for (auto const& b : kFT8Bands) {
-        auto *btn = new QToolButton;
-        btn->setText(b.label);
-        btn->setToolTip(QString("%1 MHz FT8").arg(b.freqMHz));
-        connect(btn, &QToolButton::clicked, this, [this, b](){
-            // Call band_changed() directly — a MainWindow slot.
-            // LiveFrequencyValidator only fires on real keystrokes;
-            // programmatic setText+editingFinished does nothing.
-            m_bandEdited = true;
-            band_changed(static_cast<Frequency>(b.freqMHz * 1.0e6 + 0.5));
-        });
-        bandBarLayout->addWidget(btn);
-    }
+    // Band buttons are rebuilt from the current mode's frequency list
+    // (see rebuildBandBar) so every mode gets its own calling frequencies.
+    m_bandBtnLayout = new QHBoxLayout;
+    m_bandBtnLayout->setContentsMargins(0, 0, 0, 0);
+    m_bandBtnLayout->setSpacing(2);
+    bandBarLayout->addLayout(m_bandBtnLayout);
 
     // ── Separator then Auto Band Hop toggle ───────────────────────────────────
     auto *sep = new QFrame(bandBarWidget);
@@ -1000,6 +993,60 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
             this, &MainWindow::onAutoBandHop);
 
     m_wideGraph->appendBottomWidget(bandBarWidget);
+
+    {
+      auto queue_rebuild = [this] {
+        if (m_bandBarRebuildQueued) return;
+        m_bandBarRebuildQueued = true;
+        QTimer::singleShot (0, this, [this] {
+          m_bandBarRebuildQueued = false;
+          rebuildBandBar ();
+        });
+      };
+      auto * fm = m_config.frequencies ();
+      connect (fm, &QAbstractItemModel::modelReset, this, queue_rebuild);
+      connect (fm, &QAbstractItemModel::layoutChanged, this, queue_rebuild);
+      connect (fm, &QAbstractItemModel::rowsInserted, this, queue_rebuild);
+      connect (fm, &QAbstractItemModel::rowsRemoved, this, queue_rebuild);
+      connect (fm, &QAbstractItemModel::dataChanged, this, queue_rebuild);
+      queue_rebuild ();
+    }
+
+    // Interface size, 85-150 % of the starting application font, remembered
+    // between runs. View > Interface size (Ctrl+= / Ctrl+- / Ctrl+0).
+    {
+      auto const base_font = QApplication::font ();
+      auto apply_scale = [this, base_font] (int pct) {
+        pct = qBound (85, pct, 150);
+        auto f = base_font;
+        if (base_font.pointSizeF () > 0.)
+          f.setPointSizeF (base_font.pointSizeF () * pct / 100.0);
+        QApplication::setFont (f);
+        m_settings->setValue ("UiScalePercent", pct);
+      };
+      auto current_scale = [this] {
+        return m_settings->value ("UiScalePercent", 100).toInt ();
+      };
+      auto * size_menu = ui->menuView->addMenu (tr ("Interface size"));
+      auto * larger = size_menu->addAction (tr ("Larger"));
+      larger->setShortcut (QKeySequence {"Ctrl+="});
+      connect (larger, &QAction::triggered, this, [apply_scale, current_scale] {
+        apply_scale (current_scale () + 5);
+      });
+      auto * smaller = size_menu->addAction (tr ("Smaller"));
+      smaller->setShortcut (QKeySequence {"Ctrl+-"});
+      connect (smaller, &QAction::triggered, this, [apply_scale, current_scale] {
+        apply_scale (current_scale () - 5);
+      });
+      auto * reset = size_menu->addAction (tr ("Reset to 100%"));
+      reset->setShortcut (QKeySequence {"Ctrl+0"});
+      connect (reset, &QAction::triggered, this, [apply_scale] {
+        apply_scale (100);
+      });
+      auto const saved = current_scale ();
+      if (saved != 100)
+        QTimer::singleShot (0, this, [apply_scale, saved] { apply_scale (saved); });
+    }
   }
 
   // ── Auto-updater ─────────────────────────────────────────────────────────
@@ -16746,13 +16793,65 @@ void MainWindow::on_dxMapStationDoubleClicked(QString call, int freqHz, QString 
     if (m_transmitting) m_restart = true;    // restart current TX period if needed
 }
 
+// Rebuild the band quick-select buttons from the frequency list filtered for
+// the current region and mode: one button per band, preferring the
+// "preferred" working frequency. Falls back to the FT8 table only if the
+// list is empty.
+void MainWindow::rebuildBandBar()
+{
+  if (!m_bandBtnLayout) return;
+  while (auto * it = m_bandBtnLayout->takeAt (0)) {
+    delete it->widget ();
+    delete it;
+  }
+  struct Pick { QString band; Frequency freq; bool preferred; };
+  QList<Pick> picks;
+  for (auto const& item : *m_config.frequencies ()) {
+    auto const band = m_config.bands ()->find (item.frequency_);
+    if (band.isEmpty ()) continue;
+    int idx = -1;
+    for (int i = 0; i < picks.size (); ++i) {
+      if (picks[i].band == band) { idx = i; break; }
+    }
+    if (idx < 0) {
+      picks.append ({band, item.frequency_, item.preferred_});
+    } else if (!picks[idx].preferred && item.preferred_) {
+      picks[idx] = {band, item.frequency_, true};
+    }
+  }
+  if (picks.isEmpty ()) {
+    for (auto const& b : kFT8Bands) {
+      picks.append ({QString (b.label), static_cast<Frequency> (b.freqMHz * 1.0e6 + 0.5), false});
+    }
+  }
+  for (auto const& p : picks) {
+    auto * btn = new QToolButton;
+    btn->setText (p.band);
+    btn->setToolTip (tr ("%1 MHz %2").arg (p.freq / 1.0e6, 0, 'f', 3).arg (m_mode));
+    Frequency const f = p.freq;
+    connect (btn, &QToolButton::clicked, this, [this, f] {
+      m_bandEdited = true;
+      band_changed (f);
+    });
+    m_bandBtnLayout->addWidget (btn);
+  }
+}
+
 void MainWindow::handleRemoteSetBand(Frequency freqHz, QString bandName)
 {
   Frequency target = freqHz;
   if (target == 0 && !bandName.isEmpty()) {
     const QString want = bandName.trimmed().toLower();
-    for (auto const& b : kFT8Bands) {
-      if (want == QString(b.label).toLower()) { target = static_cast<Frequency>(b.freqMHz * 1.0e6 + 0.5); break; }
+    for (auto const& item : *m_config.frequencies ()) {
+      if (m_config.bands ()->find (item.frequency_).toLower () == want) {
+        target = item.frequency_;
+        if (item.preferred_) break;
+      }
+    }
+    if (target == 0) {
+      for (auto const& b : kFT8Bands) {
+        if (want == QString(b.label).toLower()) { target = static_cast<Frequency>(b.freqMHz * 1.0e6 + 0.5); break; }
+      }
     }
   }
   if (target > 0) {

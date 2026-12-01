@@ -26,6 +26,7 @@
 #include <QStringList>
 #include <QLockFile>
 #include <QSplashScreen>
+#include <QTimer>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
 #include <QSqlDatabase>
@@ -488,6 +489,35 @@ int main(int argc, char *argv[])
           MainWindow w(temp_dir, multiple, &multi_settings, &mem_jt9, downSampleFactor, &splash, env);
           w.show();
           splash.raise ();
+#if defined (Q_OS_LINUX)
+          // The commonest first-run failure on Linux: a USB serial CAT port
+          // exists but the user is not in the group that owns it. Say so once,
+          // with the exact fix, instead of leaving only a Hamlib timeout.
+          QTimer::singleShot (3000, &w, [&w, &multi_settings] {
+              QString const flag {"SerialAccessHint_v1"};
+              if (multi_settings.common_value (flag, false).toBool ()) return;
+              QStringList blocked;
+              QString group;
+              for (auto const& name : QDir {"/dev"}.entryList ({"ttyUSB*", "ttyACM*"}, QDir::System, QDir::Name))
+                {
+                  QFileInfo const info {"/dev/" + name};
+                  if (!(info.isReadable () && info.isWritable ()))
+                    {
+                      blocked << info.absoluteFilePath ();
+                      if (group.isEmpty ()) group = info.group ();
+                    }
+                }
+              if (blocked.isEmpty ()) return;
+              multi_settings.set_common_value (flag, true);
+              MessageBox::warning_message (&w
+                                           , QObject::tr ("Serial ports found, but you do not have permission to use them")
+                                           , QObject::tr ("%1\n\nCAT control will fail until your user is in the \"%2\" group. Run:\n\n"
+                                                          "    sudo usermod -aG %2 $USER\n\n"
+                                                          "then log out and back in.")
+                                             .arg (blocked.join ('\n'))
+                                             .arg (group.isEmpty () ? QString {"dialout"} : group));
+            });
+#endif
           QObject::connect (&a, SIGNAL (lastWindowClosed()), &a, SLOT (quit()));
           result = a.exec();
 

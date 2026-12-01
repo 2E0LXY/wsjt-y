@@ -81,6 +81,7 @@ class QSharedMemory;
 class QSplashScreen;
 class QSettings;
 class QLineEdit;
+class QHBoxLayout;
 class QPoint;
 class QFont;
 class QHostInfo;
@@ -451,6 +452,9 @@ private slots:
      void on_dxMapStationClicked(QString call, int freqHz, QString grid);
      void on_dxMapStationDoubleClicked(QString call, int freqHz, QString grid);
      void on_watchedCallSeen(QString call, int freqHz, QString grid);
+     void rebuildBandBar ();
+     QHBoxLayout * m_bandBtnLayout {nullptr};
+     bool m_bandBarRebuildQueued {false};
      void handleRemoteSetBand(Frequency freqHz, QString bandName);
   void onAutoBandHop(double freqMHz, QString reason);
   void onUpdateAvailable(QString tag, QUrl winUrl, QUrl debUrl);
