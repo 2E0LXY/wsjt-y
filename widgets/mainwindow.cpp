@@ -14,6 +14,7 @@
 #include <QDockWidget>
 #include <QToolBar>
 #include <QToolButton>
+#include "ModernTheme.hpp"
 #include <QCheckBox>
 #include <QSpinBox>
 #include <QProgressDialog>
@@ -1040,6 +1041,31 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       connect (reset, &QAction::triggered, this, [apply_scale] {
         apply_scale (100);
       });
+    }
+
+    // View > Theme: Classic (the stock look, default) or Modern (dark navy /
+    // violet, see ModernTheme.hpp). Scoped to this window's style sheet so
+    // the application font rule and the decode panes are untouched.
+    {
+      QString const classic_style_sheet = styleSheet ();
+      auto apply_theme = [this, classic_style_sheet] (bool modern) {
+        setStyleSheet (modern ? modernThemeStyleSheet () : classic_style_sheet);
+        m_settings->setValue ("UiTheme", modern ? "modern" : "classic");
+      };
+      auto * theme_menu = ui->menuView->addMenu (tr ("Theme"));
+      auto * theme_group = new QActionGroup (this);
+      auto * classic_act = theme_menu->addAction (tr ("Classic"));
+      auto * modern_act = theme_menu->addAction (tr ("Modern (dark)"));
+      for (auto * a : {classic_act, modern_act})
+        {
+          a->setCheckable (true);
+          theme_group->addAction (a);
+        }
+      bool const modern_saved = m_settings->value ("UiTheme", "classic").toString () == "modern";
+      (modern_saved ? modern_act : classic_act)->setChecked (true);
+      if (modern_saved) apply_theme (true);
+      connect (classic_act, &QAction::triggered, this, [apply_theme] { apply_theme (false); });
+      connect (modern_act, &QAction::triggered, this, [apply_theme] { apply_theme (true); });
     }
   }
 
