@@ -14,6 +14,11 @@
 #include <QDockWidget>
 #include <QToolBar>
 #include <QToolButton>
+#include <QLabel>
+#include <QPushButton>
+#include <QDateTime>
+#include <QMenuBar>
+#include <QStyle>
 #include "ModernTheme.hpp"
 #include <QCheckBox>
 #include <QSpinBox>
@@ -1043,29 +1048,119 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       });
     }
 
-    // View > Theme: Classic (the stock look, default) or Modern (dark navy /
-    // violet, see ModernTheme.hpp). Scoped to this window's style sheet so
-    // the application font rule and the decode panes are untouched.
+    // ---- Modern interface -------------------------------------------------
+    // View > Theme (Classic / Modern, Modern is the default) and View >
+    // Compact spacing; a header with dial frequency, mode, UTC, RX/TX state
+    // and a permanent Stop TX; tooltips and accessible names on the main
+    // controls. The theme is a style sheet on this window only (see
+    // ModernTheme.hpp), so it reaches docks and dialogs but not the
+    // application font rule.
     {
       QString const classic_style_sheet = styleSheet ();
-      auto apply_theme = [this, classic_style_sheet] (bool modern) {
-        setStyleSheet (modern ? modernThemeStyleSheet () : classic_style_sheet);
-        m_settings->setValue ("UiTheme", modern ? "modern" : "classic");
+      auto apply_theme = [this, classic_style_sheet] {
+        bool const modern = m_settings->value ("UiTheme", "modern").toString () == "modern";
+        bool const compact = m_settings->value ("UiCompact", false).toBool ();
+        setStyleSheet (modern ? modernThemeStyleSheet (compact) : classic_style_sheet);
+        if (auto * hdr = findChild<QWidget *> ("ModernHeader")) hdr->setVisible (modern);
       };
+
       auto * theme_menu = ui->menuView->addMenu (tr ("Theme"));
       auto * theme_group = new QActionGroup (this);
-      auto * classic_act = theme_menu->addAction (tr ("Classic"));
       auto * modern_act = theme_menu->addAction (tr ("Modern (dark)"));
-      for (auto * a : {classic_act, modern_act})
+      auto * classic_act = theme_menu->addAction (tr ("Classic"));
+      for (auto * a : {modern_act, classic_act})
         {
           a->setCheckable (true);
           theme_group->addAction (a);
         }
-      bool const modern_saved = m_settings->value ("UiTheme", "classic").toString () == "modern";
+      bool const modern_saved = m_settings->value ("UiTheme", "modern").toString () == "modern";
       (modern_saved ? modern_act : classic_act)->setChecked (true);
-      if (modern_saved) apply_theme (true);
-      connect (classic_act, &QAction::triggered, this, [apply_theme] { apply_theme (false); });
-      connect (modern_act, &QAction::triggered, this, [apply_theme] { apply_theme (true); });
+      connect (modern_act, &QAction::triggered, this, [this, apply_theme] {
+        m_settings->setValue ("UiTheme", "modern");
+        apply_theme ();
+      });
+      connect (classic_act, &QAction::triggered, this, [this, apply_theme] {
+        m_settings->setValue ("UiTheme", "classic");
+        apply_theme ();
+      });
+
+      auto * compact_act = ui->menuView->addAction (tr ("Compact spacing"));
+      compact_act->setCheckable (true);
+      compact_act->setChecked (m_settings->value ("UiCompact", false).toBool ());
+      connect (compact_act, &QAction::toggled, this, [this, apply_theme] (bool on) {
+        m_settings->setValue ("UiCompact", on);
+        apply_theme ();
+      });
+
+      // Header, shown in the menu bar's right-hand corner.
+      auto * header = new QWidget;
+      header->setObjectName ("ModernHeader");
+      auto * hl = new QHBoxLayout (header);
+      hl->setContentsMargins (8, 0, 8, 0);
+      hl->setSpacing (14);
+      auto * freq = new QLabel;
+      freq->setObjectName ("HeaderFreq");
+      freq->setToolTip (tr ("Radio dial frequency (MHz)"));
+      auto * mode = new QLabel;
+      mode->setObjectName ("HeaderMode");
+      mode->setToolTip (tr ("Current mode"));
+      auto * utc = new QLabel;
+      utc->setObjectName ("HeaderUtc");
+      utc->setToolTip (tr ("Current UTC time"));
+      auto * state = new QLabel (tr ("RX"));
+      state->setObjectName ("HeaderState");
+      state->setProperty ("tx", false);
+      state->setToolTip (tr ("Receive or transmit state; text as well as colour"));
+      auto * stop = new QPushButton (tr ("STOP TX"));
+      stop->setObjectName ("HeaderStop");
+      stop->setToolTip (tr ("Halt transmission immediately"));
+      stop->setAccessibleName (tr ("Stop transmitting"));
+      connect (stop, &QPushButton::clicked, this, [this] { on_stopTxButton_clicked (); });
+      for (QWidget * w : {static_cast<QWidget *> (freq), static_cast<QWidget *> (mode),
+                          static_cast<QWidget *> (utc), static_cast<QWidget *> (state),
+                          static_cast<QWidget *> (stop)})
+        hl->addWidget (w);
+      menuBar ()->setCornerWidget (header, Qt::TopRightCorner);
+
+      auto * tick = new QTimer (this);
+      connect (tick, &QTimer::timeout, this, [this, freq, mode, utc, state] {
+        freq->setText (ui->labDialFreq->text ());
+        mode->setText (m_mode);
+        utc->setText (QDateTime::currentDateTimeUtc ().toString ("HH:mm:ss") + " UTC");
+        bool const tx = m_transmitting;
+        if (state->property ("tx").toBool () != tx)
+          {
+            state->setProperty ("tx", tx);
+            state->setText (tx ? tr ("TX") : tr ("RX"));
+            state->style ()->unpolish (state);
+            state->style ()->polish (state);
+          }
+      });
+      tick->start (500);
+
+      // Tooltips and accessible names on existing controls (only where none).
+      struct Tip { char const * name; char const * tip; };
+      static Tip const tips[] = {
+        {"stopTxButton", QT_TR_NOOP ("Halt transmission immediately")},
+        {"stopButton", QT_TR_NOOP ("Stop monitoring and decoding")},
+        {"monitorButton", QT_TR_NOOP ("Start monitoring: capture audio and decode")},
+        {"autoButton", QT_TR_NOOP ("Enable Tx: allow transmission at the start of your Tx period")},
+        {"tuneButton", QT_TR_NOOP ("Transmit a steady tone for tuning; keep it short")},
+        {"bandComboBox", QT_TR_NOOP ("Band and working frequency for the current mode")},
+        {"RxFreqSpinBox", QT_TR_NOOP ("Receive audio frequency in Hz")},
+        {"TxFreqSpinBox", QT_TR_NOOP ("Transmit audio frequency in Hz")},
+        {"labDialFreq", QT_TR_NOOP ("Radio dial frequency")},
+      };
+      for (auto const& t : tips)
+        {
+          if (auto * w = findChild<QWidget *> (QString::fromLatin1 (t.name)))
+            {
+              if (w->toolTip ().isEmpty ()) w->setToolTip (tr (t.tip));
+              if (w->accessibleName ().isEmpty ()) w->setAccessibleName (tr (t.tip));
+            }
+        }
+
+      apply_theme ();
     }
   }
 
