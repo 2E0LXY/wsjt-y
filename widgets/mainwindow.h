@@ -453,8 +453,10 @@ private slots:
      void on_dxMapStationDoubleClicked(QString call, int freqHz, QString grid);
      void on_watchedCallSeen(QString call, int freqHz, QString grid);
      void rebuildBandBar ();
+private:
      QHBoxLayout * m_bandBtnLayout {nullptr};
      bool m_bandBarRebuildQueued {false};
+private slots:
      void handleRemoteSetBand(Frequency freqHz, QString bandName);
   void onAutoBandHop(double freqMHz, QString reason);
   void onUpdateAvailable(QString tag, QUrl winUrl, QUrl debUrl);
