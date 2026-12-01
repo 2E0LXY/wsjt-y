@@ -1012,17 +1012,14 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       queue_rebuild ();
     }
 
-    // Interface size, 85-150 % of the starting application font, remembered
-    // between runs. View > Interface size (Ctrl+= / Ctrl+- / Ctrl+0).
+    // Interface size, 85-150 % of the configured application font, remembered
+    // between runs. View > Interface size (Ctrl+= / Ctrl+- / Ctrl+0). The
+    // scale is applied inside set_application_font() because the font is
+    // carried by an application style-sheet rule.
     {
-      auto const base_font = QApplication::font ();
-      auto apply_scale = [this, base_font] (int pct) {
-        pct = qBound (85, pct, 150);
-        auto f = base_font;
-        if (base_font.pointSizeF () > 0.)
-          f.setPointSizeF (base_font.pointSizeF () * pct / 100.0);
-        QApplication::setFont (f);
-        m_settings->setValue ("UiScalePercent", pct);
+      auto apply_scale = [this] (int pct) {
+        m_settings->setValue ("UiScalePercent", qBound (85, pct, 150));
+        set_application_font (m_config.text_font ());
       };
       auto current_scale = [this] {
         return m_settings->value ("UiScalePercent", 100).toInt ();
@@ -1043,9 +1040,6 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       connect (reset, &QAction::triggered, this, [apply_scale] {
         apply_scale (100);
       });
-      auto const saved = current_scale ();
-      if (saved != 100)
-        QTimer::singleShot (0, this, [apply_scale, saved] { apply_scale (saved); });
     }
   }
 
@@ -2681,8 +2675,12 @@ void MainWindow::checkMSK144ContestType()
     }
 }
 
-void MainWindow::set_application_font (QFont const& font)
+void MainWindow::set_application_font (QFont const& font_in)
 {
+  QFont font {font_in};
+  auto const scale_pct = qBound (85, m_settings->value ("UiScalePercent", 100).toInt (), 150);
+  if (scale_pct != 100 && font.pointSizeF () > 0.)
+    font.setPointSizeF (font.pointSizeF () * scale_pct / 100.0);
   qApp->setFont (font);
   // Z
   qApp->setStyleSheet (qApp->styleSheet () + "* {" + font_as_stylesheet (font) + '}');
