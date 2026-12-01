@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 # MSYS2 dropped the Qt5 modules (multimedia, serialport, websockets, svg,
-# tools, activeqt) from the mingw64 repository in late 2026; they are only
+# tools, activeqt) from the mingw64 repository; they are only
 # available in ucrt64, so this build uses the UCRT64 environment.
 
 jobs:
@@ -68,6 +68,13 @@ jobs:
           pacman -U --noconfirm --nodeps --overwrite '/ucrt64/lib/*' --overwrite '/ucrt64/share/info/*' \
             "${BASE}/mingw-w64-ucrt-x86_64-gcc-14.2.0-3-any.pkg.tar.zst" \
             "${BASE}/mingw-w64-ucrt-x86_64-gcc-fortran-14.2.0-3-any.pkg.tar.zst"
+
+          # Qt 5.15 only loads OpenSSL 1.1.x or 3.x at run time. The UCRT64 repo
+          # now ships OpenSSL 4.x (libssl-4-x64.dll), which Qt5 cannot use, so
+          # PSK Reporter TLS would break. Pin the last 3.x build.
+          pacman -U --noconfirm --nodeps --overwrite '/ucrt64/*' \
+            "${BASE}/mingw-w64-ucrt-x86_64-openssl-3.6.5-1-any.pkg.tar.zst"
+          ls -la /ucrt64/bin/libssl-*.dll /ucrt64/bin/libcrypto-*.dll
 
           gcc --version | head -1
           gfortran --version | head -1
